@@ -1,0 +1,13 @@
+[package]
+name = "odmo-test-client"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Headless client that walks the account -> character -> game handoff against a running ODMO stack."
+
+[dependencies]
+anyhow.workspace = true
+tokio.workspace = true
+odmo-protocol = { path = "../../crates/odmo-protocol" }
+odmo-types = { path = "../../crates/odmo-types" }

@@ -991,6 +991,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "odmo-test-client"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "odmo-protocol",
+ "odmo-types",
+ "tokio",
+]
+
+[[package]]
 name = "odmo-types"
 version = "0.1.0"
 dependencies = [

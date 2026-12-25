@@ -95,6 +95,27 @@ services:
       character:
         condition: service_healthy
 
+  # Headless client that walks login -> character -> game. Not started by
+  # `up`; run it on demand (extra arguments are appended):
+  #   docker compose run --rm test-client
+  #   docker compose run --rm test-client --user admin --password admin --pin 4321
+  test-client:
+    image: odmo-server:local
+    profiles: ["tools"]
+    entrypoint:
+      - odmo-test-client
+      - --host
+      - account
+      # The services advertise ODMO_PUBLIC_HOST (127.0.0.1) for the next hop,
+      # which inside this container is the container itself.
+      - --character-host
+      - character
+      - --game-host
+      - game
+    depends_on:
+      game:
+        condition: service_healthy
+
 volumes:
   odmo-pgdata:
   odmo-portal:

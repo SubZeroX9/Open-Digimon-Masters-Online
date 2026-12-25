@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 #
-# One image carries all three ODMO services; docker-compose.yml picks which
+# One image carries all three ODMO services plus odmo-test-client; docker-compose.yml picks which
 # binary each container runs.
 #
 # The build MUST happen in /app: odmo-persistence resolves its server-owned
@@ -29,10 +29,12 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
         -p odmo-account-service \
         -p odmo-character-service \
         -p odmo-game-service \
+        -p odmo-test-client \
     && mkdir -p /out \
     && cp target/release/odmo-account-service \
           target/release/odmo-character-service \
-          target/release/odmo-game-service /out/
+          target/release/odmo-game-service \
+          target/release/odmo-test-client /out/
 
 FROM debian:bookworm-slim AS runtime
 

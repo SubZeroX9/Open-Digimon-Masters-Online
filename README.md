@@ -321,6 +321,19 @@ docker compose logs -f
 - For LAN play, set `ODMO_PUBLIC_HOST` to the PC's LAN IP and `ODMO_HOST_BIND_IP=0.0.0.0` in `.env`.
 - `docker compose down` stops the stack; `docker compose down -v` also deletes the database.
 
+#### Smoke-test the stack without a game client
+
+`tools/odmo-test-client` is a headless client that walks the same account -> character -> game handoff a real client does and prints every step. It exits non-zero on the first failure.
+
+```bash
+docker compose run --rm test-client                                          # ODMO / 123456
+docker compose run --rm test-client --user admin --password admin --pin 4321
+docker compose run --rm test-client --create MyTamer                         # new character, then enter
+docker compose run --rm test-client --help
+```
+
+With a local Rust toolchain it also runs directly against published ports: `cargo run -p odmo-test-client`.
+
 #### Run with PostgreSQL
 
 ```powershell
