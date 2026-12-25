@@ -334,6 +334,17 @@ docker compose run --rm test-client --help
 
 With a local Rust toolchain it also runs directly against published ports: `cargo run -p odmo-test-client`.
 
+#### Watch the world in a 2D viewer
+
+`tools/odmo-viewer` logs in like the test client, stays in the game, and serves a top-down map at http://localhost:7880: your tamer, other tamers and their partners, monsters and drops, as the server reports them. Click to walk (the partner follows), right-click to stop, scroll to zoom, drag to pan. A side panel lists nearby entities, recent load/unload events and packet counts per opcode.
+
+```bash
+docker compose run --rm --service-ports viewer                                # ODMO / 123456
+docker compose run --rm -p 127.0.0.1:7881:7880 viewer --user admin --password admin --pin 4321
+```
+
+Run two viewers with different accounts to watch them see each other. The viewer ships no game art. To hear background music from a game client you installed yourself, set `ODMO_CLIENT_MUSIC_DIR` in `.env` to its `Data\Music` folder: it is mounted read-only and played from your own disk.
+
 #### Run with PostgreSQL
 
 ```powershell

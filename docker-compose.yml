@@ -116,6 +116,31 @@ services:
       game:
         condition: service_healthy
 
+  viewer:
+    image: odmo-server:local
+    profiles: ["tools"]
+    entrypoint:
+      - odmo-viewer
+      - --host
+      - account
+      - --character-host
+      - character
+      - --game-host
+      - game
+      - --listen
+      - 0.0.0.0:7880
+      - --music-dir
+      - /client-music
+    ports:
+      - "127.0.0.1:${ODMO_VIEWER_PORT:-7880}:7880"
+    volumes:
+      # Optional: background music from a game client you installed yourself,
+      # mounted read-only. Set ODMO_CLIENT_MUSIC_DIR in .env to use it.
+      - "${ODMO_CLIENT_MUSIC_DIR:-./tools/odmo-viewer/no-music}:/client-music:ro"
+    depends_on:
+      game:
+        condition: service_healthy
+
 volumes:
   odmo-pgdata:
   odmo-portal:

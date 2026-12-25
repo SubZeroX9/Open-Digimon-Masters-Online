@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ODMO viewer</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {
+    --bg: #0e131c; --panel: #151c28; --line: #243045; --text: #dce3ee; --muted: #8592a6;
+    --me: #ffd166; --tamer: #4cc9f0; --digimon: #80ed99; --monster: #ef476f; --item: #f9c74f;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  body { display: grid; grid-template-columns: 1fr 320px; grid-template-rows: auto 1fr; height: 100vh; }
+  header { grid-column: 1 / -1; display: flex; gap: 18px; align-items: center; padding: 8px 14px;
+    border-bottom: 1px solid var(--line); background: var(--panel); }
+  header h1 { font-size: 14px; margin: 0; letter-spacing: .02em; }
+  header .stat { color: var(--muted); }
+  header .stat b { color: var(--text); font-weight: 600; }
+  #status { margin-left: auto; padding: 2px 8px; border-radius: 10px; font-size: 12px; }
+  #status.ok { background: #1f3b2c; color: #80ed99; }
+  #status.down { background: #4a1f28; color: #ff8fa3; }
+  #stage { position: relative; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 100%; cursor: crosshair; }
+  #hint { position: absolute; left: 12px; bottom: 10px; color: var(--muted); font-size: 12px;
+    background: rgba(14,19,28,.8); padding: 4px 8px; border-radius: 6px; pointer-events: none; }
+  #controls { position: absolute; right: 12px; top: 10px; display: flex; gap: 6px; }
+  button, select { background: var(--panel); color: var(--text); border: 1px solid var(--line);
+    border-radius: 6px; padding: 4px 9px; font: inherit; cursor: pointer; }
+  button:hover, select:hover { border-color: #3a4a66; }
+  button.on { border-color: var(--me); color: var(--me); }
+  aside { border-left: 1px solid var(--line); background: var(--panel); overflow-y: auto; }
+  section { padding: 10px 14px; border-bottom: 1px solid var(--line); }
+  section h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted);
+    margin: 0 0 6px; font-weight: 600; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  td { padding: 2px 0; } td.r { text-align: right; color: var(--muted); }
+  #nearby tr { cursor: pointer; } #nearby tr:hover td { color: #fff; }
+  #log { font: 12px/1.4 ui-monospace, Consolas, monospace; color: var(--muted); max-height: 220px; overflow-y: auto; }
+  #log div:last-child { color: var(--text); }
+  .empty { color: var(--muted); font-style: italic; }
+  #music select { width: 100%; margin-bottom: 6px; }
+  #music .row { display: flex; gap: 6px; align-items: center; }
+  #music input[type=range] { flex: 1; }
+</style>
+</head>
+<body>
+<header>
+  <h1>ODMO viewer</h1>
+  <span class="stat">Tamer <b id="me-name">…</b></span>
+  <span class="stat">Lv <b id="me-level">–</b></span>
+  <span class="stat">Map <b id="map-id">–</b></span>
+  <span class="stat">Position <b id="me-pos">–</b></span>
+  <span id="status" class="ok">connected</span>
+</header>
+
+<div id="stage">
+  <canvas id="map"></canvas>
+  <div id="controls">
+    <button id="follow" class="on" title="Keep your tamer centred">Follow</button>
+    <button id="fit" title="Show the whole map">Whole map</button>
+  </div>
+  <div id="hint">Click to walk · right-click to stop · scroll to zoom · drag to pan</div>
+</div>
+
+<aside>
+  <section>
+    <h2>Legend</h2>
+    <div class="legend">
+      <span><i class="dot" style="background:var(--me)"></i>You</span>
+      <span><i class="dot" style="background:var(--tamer)"></i>Tamers</span>
+      <span><i class="dot" style="background:var(--digimon)"></i>Digimon</span>
+      <span><i class="dot" style="background:var(--monster)"></i>Monsters</span>
+      <span><i class="dot" style="background:var(--item)"></i>Items</span>
+    </div>
+  </section>
+  <section>
+    <h2>Nearby <span id="nearby-count"></span></h2>
+    <table id="nearby"></table>
+  </section>
+  <section id="music" hidden>
+    <h2>Music (from your client)</h2>
+    <select id="track"></select>
+    <div class="row">
+      <button id="play">Play</button>
+      <input id="volume" type="range" min="0" max="1" step="0.05" value="0.4" title="Volume">
+    </div>
+    <audio id="audio" loop preload="none"></audio>
+  </section>
+  <section>
+    <h2>Events</h2>
+    <div id="log"></div>
+  </section>
+  <section>
+    <h2>Packets received</h2>
+    <table id="opcodes"></table>
+  </section>
+</aside>
+
+<script>
+const COLORS = { me: '#ffd166', tamer: '#4cc9f0', digimon: '#80ed99', monster: '#ef476f', item: '#f9c74f', entity: '#b8c0cc' };
+const canvas = document.getElementById('map');
+const ctx = canvas.getContext('2d');
+const $ = (id) => document.getElementById(id);
+
+let state = null;
+// View: world units per pixel, and the world point at the canvas centre.
+const view = { scale: 20, cx: 0, cy: 0, follow: true, fitted: false };
+let drag = null;
+
+function resize() {
+  const box = canvas.parentElement.getBoundingClientRect();
+  canvas.width = box.width * devicePixelRatio;
+  canvas.height = box.height * devicePixelRatio;
+  draw();
+}
+window.addEventListener('resize', resize);
+
+// World y grows upward, as in the game; screen y grows downward.
+function toScreen(x, y) {
+  const w = canvas.width / devicePixelRatio, h = canvas.height / devicePixelRatio;
+  return [w / 2 + (x - view.cx) / view.scale, h / 2 - (y - view.cy) / view.scale];
+}
+function toWorld(px, py) {
+  const w = canvas.width / devicePixelRatio, h = canvas.height / devicePixelRatio;
+  return [view.cx + (px - w / 2) * view.scale, view.cy - (py - h / 2) * view.scale];
+}
+
+function niceStep(raw) {
+  const p = Math.pow(10, Math.floor(Math.log10(raw)));
+  for (const m of [1, 2, 5, 10]) if (m * p >= raw) return m * p;
+  return 10 * p;
+}
+
+function draw() {
+  const dpr = devicePixelRatio;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const w = canvas.width / dpr, h = canvas.height / dpr;
+  ctx.fillStyle = '#0b1018';
+  ctx.fillRect(0, 0, w, h);
+  if (!state) return;
+
+  const map = state.map;
+  if (map.width && map.height) {
+    const [x0, y0] = toScreen(0, map.height);
+    const [x1, y1] = toScreen(map.width, 0);
+    ctx.fillStyle = '#131b27';
+    ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+    ctx.strokeStyle = '#3a4a66';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
+  }
+
+  // Grid, roughly every 80 px, labelled in map units.
+  const step = niceStep(view.scale * 80);
+  const [wx0, wy1] = toWorld(0, 0), [wx1, wy0] = toWorld(w, h);
+  ctx.strokeStyle = '#1b2536';
+  ctx.lineWidth = 1;
+  ctx.fillStyle = '#4a5870';
+  ctx.font = '10px ui-monospace, Consolas, monospace';
+  for (let x = Math.ceil(wx0 / step) * step; x <= wx1; x += step) {
+    const [sx] = toScreen(x, 0);
+    ctx.beginPath(); ctx.moveTo(sx, 0); ctx.lineTo(sx, h); ctx.stroke();
+    ctx.fillText(x, sx + 3, h - 4);
+  }
+  for (let y = Math.ceil(wy0 / step) * step; y <= wy1; y += step) {
+    const [, sy] = toScreen(0, y);
+    ctx.beginPath(); ctx.moveTo(0, sy); ctx.lineTo(w, sy); ctx.stroke();
+    ctx.fillText(y, 4, sy - 3);
+  }
+
+  const me = state.me;
+  const [mx, my] = toScreen(me.x, me.y);
+
+  if (state.target) {
+    const [tx, ty] = toScreen(state.target.x, state.target.y);
+    ctx.setLineDash([5, 5]);
+    ctx.strokeStyle = 'rgba(255,209,102,.6)';
+    ctx.beginPath(); ctx.moveTo(mx, my); ctx.lineTo(tx, ty); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.beginPath(); ctx.arc(tx, ty, 6, 0, Math.PI * 2); ctx.stroke();
+  }
+
+  for (const e of state.entities) {
+    const [sx, sy] = toScreen(e.x, e.y);
+    if (sx < -40 || sy < -40 || sx > w + 40 || sy > h + 40) continue;
+    ctx.fillStyle = COLORS[e.kind] || COLORS.entity;
+    ctx.beginPath();
+    if (e.kind === 'item') ctx.rect(sx - 4, sy - 4, 8, 8);
+    else ctx.arc(sx, sy, e.kind === 'monster' ? 5 : 6, 0, Math.PI * 2);
+    ctx.fill();
+    if (e.kind === 'monster' && e.hp < 255) {
+      ctx.fillStyle = '#3a1520'; ctx.fillRect(sx - 10, sy - 12, 20, 3);
+      ctx.fillStyle = COLORS.monster; ctx.fillRect(sx - 10, sy - 12, 20 * e.hp / 255, 3);
+    }
+    if (view.scale < 60) {
+      ctx.fillStyle = '#c9d2df';
+      ctx.font = '11px system-ui, sans-serif';
+      ctx.fillText(label(e), sx + 8, sy + 4);
+    }
+  }
+
+  ctx.fillStyle = COLORS.me;
+  ctx.strokeStyle = '#0b1018';
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(mx, my, 8, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.font = '600 12px system-ui, sans-serif';
+  ctx.fillText(me.name, mx + 11, my + 4);
+}
+
+function label(e) {
+  if (e.name) return e.level ? `${e.name} Lv${e.level}` : e.name;
+  return e.level ? `#${e.type} Lv${e.level}` : `#${e.type}`;
+}
+
+function fitMap() {
+  if (!state || !state.map.width) return;
+  const w = canvas.width / devicePixelRatio, h = canvas.height / devicePixelRatio;
+  view.scale = Math.max(state.map.width / w, state.map.height / h) * 1.05;
+  view.cx = state.map.width / 2;
+  view.cy = state.map.height / 2;
+  setFollow(false);
+  draw();
+}
+
+function setFollow(on) {
+  view.follow = on;
+  $('follow').classList.toggle('on', on);
+}
+
+function render() {
+  const me = state.me;
+  $('me-name').textContent = me.name;
+  $('me-level').textContent = me.level;
+  $('map-id').textContent = state.map.id + (state.map.width ? ` (${state.map.width}×${state.map.height})` : '');
+  $('me-pos').textContent = `${me.x}, ${me.y}`;
+  const status = $('status');
+  status.textContent = state.connected ? 'connected' : 'disconnected: restart the viewer';
+  status.className = state.connected ? 'ok' : 'down';
+
+  const near = state.entities
+    .map((e) => ({ e, d: Math.hypot(e.x - me.x, e.y - me.y) }))
+    .sort((a, b) => a.d - b.d);
+  $('nearby-count').textContent = near.length ? `(${near.length})` : '';
+  $('nearby').innerHTML = near.length
+    ? near.slice(0, 25).map(({ e, d }) =>
+        `<tr data-x="${e.x}" data-y="${e.y}"><td><i class="dot" style="background:${COLORS[e.kind] || COLORS.entity}"></i>${escapeHtml(label(e))}</td><td class="r">${Math.round(d)}</td></tr>`).join('')
+    : '<tr><td class="empty">Nothing in sight</td></tr>';
+
+  const log = $('log');
+  const atBottom = log.scrollTop + log.clientHeight >= log.scrollHeight - 4;
+  log.innerHTML = state.log.length
+    ? state.log.map((line) => `<div>${escapeHtml(line)}</div>`).join('')
+    : '<div class="empty">Nothing yet</div>';
+  if (atBottom) log.scrollTop = log.scrollHeight;
+
+  $('opcodes').innerHTML = state.opcodes
+    .map(([op, n]) => `<tr><td>${op} <span class="r">(0x${(op & 0xffff).toString(16).padStart(4, '0')})</span></td><td class="r">${n}</td></tr>`)
+    .join('');
+}
+
+function escapeHtml(text) {
+  return String(text).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+async function poll() {
+  try {
+    const response = await fetch('/state');
+    state = await response.json();
+    if (!view.fitted) {
+      view.fitted = true;
+      view.cx = state.me.x; view.cy = state.me.y;
+    }
+    if (view.follow) { view.cx = state.me.x; view.cy = state.me.y; }
+    render();
+    draw();
+  } catch (error) {
+    const status = $('status');
+    status.textContent = 'viewer offline';
+    status.className = 'down';
+  }
+  setTimeout(poll, 150);
+}
+
+canvas.addEventListener('mousedown', (event) => {
+  if (event.button !== 0) return;
+  drag = { x: event.offsetX, y: event.offsetY, cx: view.cx, cy: view.cy, moved: false };
+});
+canvas.addEventListener('mousemove', (event) => {
+  if (!drag) return;
+  const dx = event.offsetX - drag.x, dy = event.offsetY - drag.y;
+  if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+  drag.moved = true;
+  setFollow(false);
+  view.cx = drag.cx - dx * view.scale;
+  view.cy = drag.cy + dy * view.scale;
+  draw();
+});
+window.addEventListener('mouseup', (event) => {
+  if (!drag) return;
+  const wasClick = !drag.moved;
+  drag = null;
+  if (wasClick && event.target === canvas) {
+    const [x, y] = toWorld(event.offsetX, event.offsetY);
+    fetch(`/move?x=${Math.round(x)}&y=${Math.round(y)}`, { method: 'POST' });
+  }
+});
+canvas.addEventListener('contextmenu', (event) => {
+  event.preventDefault();
+  fetch('/stop', { method: 'POST' });
+});
+canvas.addEventListener('wheel', (event) => {
+  event.preventDefault();
+  const [wx, wy] = toWorld(event.offsetX, event.offsetY);
+  view.scale = Math.min(400, Math.max(1, view.scale * Math.exp(event.deltaY * 0.0015)));
+  if (!view.follow) {
+    // Zoom around the cursor.
+    const [nx, ny] = toWorld(event.offsetX, event.offsetY);
+    view.cx += wx - nx; view.cy += wy - ny;
+  }
+  draw();
+}, { passive: false });
+$('nearby').addEventListener('click', (event) => {
+  const row = event.target.closest('tr[data-x]');
+  if (row) fetch(`/move?x=${row.dataset.x}&y=${row.dataset.y}`, { method: 'POST' });
+});
+$('follow').addEventListener('click', () => { setFollow(!view.follow); draw(); });
+$('fit').addEventListener('click', fitMap);
+
+// Optional background music, served from the client folder you passed with --music-dir.
+async function setupMusic() {
+  const tracks = await (await fetch('/music')).json();
+  if (!tracks.length) return;
+  $('music').hidden = false;
+  const select = $('track'), audio = $('audio'), play = $('play'), volume = $('volume');
+  select.innerHTML = tracks.map((t) => `<option>${escapeHtml(t)}</option>`).join('');
+  const saved = localStorage.getItem('odmo-viewer-track');
+  if (saved && tracks.includes(saved)) select.value = saved;
+  volume.value = localStorage.getItem('odmo-viewer-volume') || volume.value;
+  audio.volume = volume.value;
+  const load = () => { audio.src = '/music/' + encodeURIComponent(select.value); };
+  load();
+  select.addEventListener('change', () => {
+    localStorage.setItem('odmo-viewer-track', select.value);
+    const playing = !audio.paused;
+    load();
+    if (playing) audio.play();
+  });
+  play.addEventListener('click', () => (audio.paused ? audio.play() : audio.pause()));
+  audio.addEventListener('play', () => (play.textContent = 'Pause'));
+  audio.addEventListener('pause', () => (play.textContent = 'Play'));
+  volume.addEventListener('input', () => {
+    audio.volume = volume.value;
+    localStorage.setItem('odmo-viewer-volume', volume.value);
+  });
+}
+
+resize();
+poll();
+setupMusic();
+</script>
+</body>
+</html>

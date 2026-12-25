@@ -9,6 +9,7 @@ members = [
     "services/odmo-character-service",
     "services/odmo-game-service",
     "tools/odmo-test-client",
+    "tools/odmo-viewer",
 ]
 
 [workspace.package]
