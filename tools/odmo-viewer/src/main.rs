@@ -60,9 +60,6 @@ const DEFAULT_CATALOGS: [&str; 2] = [
 const STEP_INTERVAL: Duration = Duration::from_millis(200);
 const KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(20);
 const FALLBACK_SPEED: i32 = 600;
-const TAMER_HANDLE_FLOOR: u32 = 0x7FFF;
-/// Any handle below `TAMER_HANDLE_FLOOR` moves the partner.
-const PARTNER_MOVE_HANDLE: u32 = 1;
 
 struct Options {
     login: LoginOptions,
@@ -294,14 +291,21 @@ async fn walker(shared: Arc<Shared>) {
             };
             world.me.x = nx;
             world.me.y = ny;
-            (world.me.handle, (nx, ny), (from_x, from_y))
+            world.me.partner_x = from_x;
+            world.me.partner_y = from_y;
+            (
+                world.me.handle,
+                world.me.partner_handle,
+                (nx, ny),
+                (from_x, from_y),
+            )
         };
 
-        let (handle, tamer_at, partner_at) = step;
+        let (handle, partner_handle, tamer_at, partner_at) = step;
         let ticks = u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX);
         let moves = [
             (tamer_move_handle(handle), tamer_at),
-            (PARTNER_MOVE_HANDLE, partner_at),
+            (partner_handle, partner_at),
         ];
         for (move_handle, (x, y)) in moves {
             let mut payload = Payload::default();
@@ -320,15 +324,9 @@ async fn walker(shared: Arc<Shared>) {
     }
 }
 
-/// The game service decides who moved from the handle alone: 0x7FFF and up
-/// is the tamer, anything lower is the partner. A tamer whose handle is
-/// below that (the server falls back to the character id when none was
-/// assigned) is sent in its packed `kind << 16 | handle` form, which the
-/// server reads as a tamer.
+/// The tamer's handle as the game client reports it in movement packets:
+/// tamer class bits in bits 14-15 over the low 12 bits of the handle. The
+/// game service reads that range (0x7FFF and up) as the tamer.
 fn tamer_move_handle(handle: u32) -> u32 {
-    if handle >= TAMER_HANDLE_FLOOR {
-        handle
-    } else {
-        (2 << 16) | (handle & 0xFFFF)
-    }
+    (2 << 14) | (handle & 0x0FFF)
 }

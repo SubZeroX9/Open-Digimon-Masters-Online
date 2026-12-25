@@ -20,6 +20,10 @@ const TAMER_VISUAL_BYTES: usize = 17 * 69;
 const DIGIMON_EXTEND_STATS: usize = 7;
 const SEED_RECORD_BYTES: usize = 16;
 const LOG_LINES: usize = 60;
+/// Initial information: equipment (16), then 12 + 1 + 5 more item records.
+const INITIAL_INFO_ITEM_RECORDS: usize = 16 + 12 + 1 + 5;
+const ITEM_RECORD_BYTES: usize = 69;
+const QUEST_SNAPSHOT_BYTES: usize = 1_432;
 
 #[derive(Debug, Clone)]
 pub struct Me {
@@ -31,6 +35,11 @@ pub struct Me {
     pub y: i32,
     /// Movement speed from the initial information, in map units per second.
     pub speed: i32,
+    pub partner_handle: u32,
+    pub partner_name: String,
+    pub partner_type: i32,
+    pub partner_x: i32,
+    pub partner_y: i32,
 }
 
 #[derive(Debug, Clone)]
@@ -98,7 +107,9 @@ impl World {
                 let count = reader.read_u16()?;
                 for _ in 0..count {
                     let (packed, entity) = read_entity(&mut reader)?;
-                    if packed == self.my_packed_handle() {
+                    if packed == self.my_packed_handle()
+                        || packed == self.my_partner_packed_handle()
+                    {
                         continue;
                     }
                     self.note(format!(
@@ -130,6 +141,9 @@ impl World {
                     if packed == self.my_packed_handle() {
                         self.me.x = x;
                         self.me.y = y;
+                    } else if packed == self.my_partner_packed_handle() {
+                        self.me.partner_x = x;
+                        self.me.partner_y = y;
                     } else if let Some(entity) = self.entities.get_mut(&packed) {
                         entity.x = x;
                         entity.y = y;
@@ -193,6 +207,14 @@ impl World {
         }
     }
 
+    fn my_partner_packed_handle(&self) -> u32 {
+        if self.me.partner_handle >> 16 != 0 {
+            self.me.partner_handle
+        } else {
+            (u32::from(KIND_DIGIMON) << 16) | (self.me.partner_handle & 0xFFFF)
+        }
+    }
+
     pub fn snapshot(&self) -> Value {
         let entities: Vec<Value> = self
             .entities
@@ -229,6 +251,12 @@ impl World {
                 "x": self.me.x,
                 "y": self.me.y,
                 "speed": self.me.speed,
+                "partner": {
+                    "name": self.me.partner_name,
+                    "type": self.me.partner_type,
+                    "x": self.me.partner_x,
+                    "y": self.me.partner_y,
+                },
             },
             "target": self.target.map(|(x, y)| json!({"x": x, "y": y})),
             "entities": entities,
@@ -362,6 +390,12 @@ pub fn parse_initial_info(payload: Vec<u8>) -> Result<Me, ProtocolError> {
         let _ = reader.read_i32()?;
     }
     let speed = reader.read_i32()?;
+    reader.read_bytes(INITIAL_INFO_ITEM_RECORDS * ITEM_RECORD_BYTES + QUEST_SNAPSHOT_BYTES)?;
+    let _unused = reader.read_u16()?;
+    let _digimon_slots = reader.read_u8()?;
+    let partner_handle = reader.read_u32()?;
+    let partner_type = reader.read_i32()?;
+    let partner_name = reader.read_modern_utf8_string()?;
     Ok(Me {
         handle,
         name,
@@ -370,5 +404,11 @@ pub fn parse_initial_info(payload: Vec<u8>) -> Result<Me, ProtocolError> {
         x,
         y,
         speed,
+        partner_handle,
+        partner_name,
+        partner_type,
+        // The partner starts next to the tamer; its walks move it from there.
+        partner_x: x,
+        partner_y: y,
     })
 }

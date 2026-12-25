@@ -71,6 +71,7 @@
     <h2>Legend</h2>
     <div class="legend">
       <span><i class="dot" style="background:var(--me)"></i>You</span>
+      <span><i class="dot" style="background:var(--digimon);box-shadow:0 0 0 2px var(--me)"></i>Your partner</span>
       <span><i class="dot" style="background:var(--tamer)"></i>Tamers</span>
       <span><i class="dot" style="background:var(--digimon)"></i>Digimon</span>
       <span><i class="dot" style="background:var(--monster)"></i>Monsters</span>
@@ -203,6 +204,20 @@ function draw() {
     }
   }
 
+  const partner = me.partner;
+  if (partner) {
+    const [px, py] = toScreen(partner.x, partner.y);
+    ctx.strokeStyle = COLORS.me;
+    ctx.fillStyle = COLORS.digimon;
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(px, py, 6, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    if (view.scale < 60) {
+      ctx.fillStyle = '#c9d2df';
+      ctx.font = '11px system-ui, sans-serif';
+      ctx.fillText(partner.name || `#${partner.type}`, px + 9, py + 14);
+    }
+  }
+
   ctx.fillStyle = COLORS.me;
   ctx.strokeStyle = '#0b1018';
   ctx.lineWidth = 2;
@@ -233,7 +248,7 @@ function setFollow(on) {
 
 function render() {
   const me = state.me;
-  $('me-name').textContent = me.name;
+  $('me-name').textContent = me.partner && me.partner.name ? `${me.name} & ${me.partner.name}` : me.name;
   $('me-level').textContent = me.level;
   $('map-id').textContent = state.map.id + (state.map.width ? ` (${state.map.width}×${state.map.height})` : '');
   $('me-pos').textContent = `${me.x}, ${me.y}`;
