@@ -193,6 +193,24 @@ fn matches_tamer_target_handler(
         || client_projected_tamer_uid(character.general_handler) == target_handler
 }
 
+/// Decides whether a movement report is for the tamer or the partner.
+///
+/// The character's own handles decide first: the tamer's raw or
+/// client-projected uid means the tamer, the partner's handle means the
+/// partner. Only a handle that matches neither falls back to the client's
+/// class ranges, where 0x7FFF and up is the tamer. Raw tamer handles are
+/// allocated from 10000 upward, so the range check alone mistook them for
+/// the partner.
+fn movement_is_tamer(character: &odmo_types::CharacterSummary, handler: u32) -> bool {
+    if matches_tamer_target_handler(character, handler) {
+        return true;
+    }
+    if matches_target_handler(character.partner_handler, handler) {
+        return false;
+    }
+    handler >= 0x7FFF
+}
+
 fn matches_target_handler(entity_handler: u32, target_handler: u32) -> bool {
     entity_handler != 0
         && (entity_handler == target_handler
@@ -2939,9 +2957,7 @@ impl GameApplication {
                     return Ok(Vec::new());
                 }
 
-                // Handler >= 0x7FFF (32767) means tamer movement
-                // Handler < 0x7FFF means partner (digimon) movement
-                let is_tamer = handler >= 0x7FFF;
+                let is_tamer = movement_is_tamer(&character, handler);
                 // Condition bit 0x01 = Ride (ConditionEnum.Ride = 1)
                 let is_riding = (character.current_condition & 0x01) != 0;
 
@@ -14855,6 +14871,36 @@ impl GameApplication {
         Ok(())
     }
 
+    /// Replaces map-presence entries with the characters' current records.
+    ///
+    /// A presence entry is written when a character enters the map and keeps
+    /// only what that moment needed (PostgreSQL stores id, name, models and
+    /// position, with no entity handles), so it goes stale as soon as the
+    /// character walks. Load packets built from it carried fallback handles
+    /// that never matched the handles in that character's walk packets, and
+    /// visibility was measured from entry positions. Entries whose character
+    /// has since left this map and channel are dropped; entries whose
+    /// character cannot be found are kept as they are.
+    async fn refresh_map_presence(
+        &self,
+        occupants: Vec<odmo_types::CharacterSummary>,
+    ) -> anyhow::Result<Vec<odmo_types::CharacterSummary>> {
+        let mut refreshed = Vec::with_capacity(occupants.len());
+        for occupant in occupants {
+            match self.repository.character_by_id(occupant.id).await? {
+                Some(current)
+                    if current.map_id == occupant.map_id
+                        && current.channel == occupant.channel =>
+                {
+                    refreshed.push(current);
+                }
+                Some(_) => {}
+                None => refreshed.push(occupant),
+            }
+        }
+        Ok(refreshed)
+    }
+
     async fn register_map_presence(
         &self,
         session: &mut GameSession,
@@ -14868,6 +14914,7 @@ impl GameApplication {
             .portal_bridge
             .load_map_presence(character.map_id, character.channel)
             .await?;
+        let existing = self.refresh_map_presence(existing).await?;
         let mut responses = Vec::new();
         for occupant in existing
             .iter()
@@ -14922,6 +14969,7 @@ impl GameApplication {
             .portal_bridge
             .load_map_presence(character.map_id, character.channel)
             .await?;
+        let occupants = self.refresh_map_presence(occupants).await?;
 
         let mut responses = Vec::new();
         let mut next_viewed_characters = HashMap::new();
@@ -20364,6 +20412,119 @@ mod tests {
         assert!(
             packet_types.contains(&odmo_protocol::opcode::game::LOAD_UNLOAD_ENTITY),
             "keep-connection should unload tamers outside visibility range",
+        );
+    }
+
+    #[tokio::test]
+    async fn movement_picks_tamer_or_partner_from_the_characters_own_handles() {
+        let repo = Arc::new(InMemoryCharacterRepository::demo());
+        let app = GameApplication::new(
+            GameServiceConfig {
+                portal_state_dir: unique_test_dir("movement-handles"),
+            },
+            repo.clone(),
+        )
+        .await;
+        let mut session = GameSession::new(1);
+        session.character_id = Some(100);
+
+        let walk = |handler: u32, x: i32| {
+            GameRequest::TamerMovimentation {
+                ticks: 0,
+                handler,
+                x,
+                y: x,
+                z: 0.0,
+            }
+        };
+
+        // Raw tamer handle 11_000 sits below 0x7FFF but is AdminTamer's own.
+        app.handle_request(&mut session, walk(11_000, 1_100))
+            .await
+            .expect("tamer movement");
+        let character = repo.character_by_id(100).await.unwrap().unwrap();
+        assert_eq!((character.x, character.y), (1_100, 1_100));
+        assert_ne!(character.partner_x, 1_100, "the partner must not move");
+
+        // The client-projected uid still means the tamer.
+        let projected = client_projected_tamer_uid(11_000);
+        app.handle_request(&mut session, walk(projected, 1_200))
+            .await
+            .expect("projected tamer movement");
+        let character = repo.character_by_id(100).await.unwrap().unwrap();
+        assert_eq!((character.x, character.y), (1_200, 1_200));
+
+        // The partner's own handle moves the partner only.
+        app.handle_request(&mut session, walk(21_000, 1_300))
+            .await
+            .expect("partner movement");
+        let character = repo.character_by_id(100).await.unwrap().unwrap();
+        assert_eq!((character.partner_x, character.partner_y), (1_300, 1_300));
+        assert_eq!((character.x, character.y), (1_200, 1_200));
+
+        // A handle matching neither falls back to the class ranges.
+        app.handle_request(&mut session, walk(1, 1_400))
+            .await
+            .expect("fallback partner movement");
+        let character = repo.character_by_id(100).await.unwrap().unwrap();
+        assert_eq!((character.partner_x, character.x), (1_400, 1_200));
+    }
+
+    #[tokio::test]
+    async fn tamer_loads_use_current_handles_and_position_not_the_presence_snapshot() {
+        let portal_state_dir = unique_test_dir("presence-refresh");
+        let bridge = PortalBridge::from_json(portal_state_dir.clone()).expect("bridge");
+        // What a PostgreSQL presence row carries: no handles, entry position.
+        bridge
+            .upsert_map_presence(&CharacterSummary {
+                id: 200,
+                account_id: 2,
+                name: "GmTamer".to_string(),
+                x: 99_999,
+                y: 99_999,
+                ..CharacterSummary::default()
+            })
+            .await
+            .expect("store stale presence");
+
+        let repo = Arc::new(InMemoryCharacterRepository::demo());
+        repo.update_character_position(100, 5_000, 5_000, 0.0)
+            .await
+            .expect("place AdminTamer");
+        repo.update_character_position(200, 5_100, 5_000, 0.0)
+            .await
+            .expect("GmTamer walked next to AdminTamer");
+        let app = GameApplication::new(
+            GameServiceConfig { portal_state_dir },
+            repo,
+        )
+        .await;
+
+        let mut session = GameSession::new(1);
+        session.character_id = Some(100);
+        session.registered_map_presence = true;
+        let responses = app
+            .handle_request(&mut session, GameRequest::KeepConnection)
+            .await
+            .expect("visibility reconciliation should succeed");
+
+        let load = responses
+            .iter()
+            .map(|frame| PacketReader::from_frame(frame).expect("frame should decode"))
+            .find(|raw| {
+                raw.packet_type == odmo_protocol::opcode::game::LOAD_UNLOAD_ENTITY
+                    && raw.payload.first() == Some(&3)
+            })
+            .expect("GmTamer, now in range, should be loaded");
+        let mut reader = PacketReader::new(load.payload);
+        assert_eq!(reader.read_u8().unwrap(), 3);
+        assert_eq!(reader.read_u16().unwrap(), 2);
+        assert_eq!(reader.read_i32().unwrap(), 5_100, "current x, not the entry x");
+        assert_eq!(reader.read_i32().unwrap(), 5_000);
+        assert_eq!(
+            reader.read_u32().unwrap(),
+            (2 << 16) | 12_000,
+            "the tamer handle must match the one in GmTamer's walk packets",
         );
     }
 
