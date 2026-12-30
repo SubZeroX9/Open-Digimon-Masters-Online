@@ -61,4 +61,8 @@ ENV RUST_LOG=info,sqlx::query=warn,sqlx::postgres::notice=warn \
 
 EXPOSE 7029 7050 7607
 
+# The services shut down cleanly (drain connections, flush telemetry) on
+# Ctrl+C; Docker's default SIGTERM would be ignored and end in a SIGKILL.
+STOPSIGNAL SIGINT
+
 CMD ["odmo-account-service"]

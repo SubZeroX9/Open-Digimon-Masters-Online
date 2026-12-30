@@ -14,15 +14,14 @@ x-odmo-service: &odmo-service
   volumes:
     - odmo-portal:/var/lib/odmo/portal
   healthcheck:
-    # bash /dev/tcp: succeeds once the service accepts TCP connections.
-    # Each probe shows up as a handshake in the service log, so probe quickly
-    # only while starting and once a minute afterwards.
-    test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/$${ODMO_HEALTH_PORT}"]
-    interval: 60s
+    # Healthy once the service is listening on its port. This reads the
+    # kernel's socket table instead of connecting, so probes never show up
+    # as client handshakes in the service log.
+    test: ["CMD", "bash", "-c", "grep -q \":$$(printf '%04X' $${ODMO_HEALTH_PORT}) 00000000:0000 0A\" /proc/net/tcp"]
+    interval: 5s
     timeout: 3s
     retries: 3
     start_period: 60s
-    start_interval: 2s
 
 x-odmo-env: &odmo-env
   ODMO_DATABASE_URL: postgres://${POSTGRES_USER:-odmo}:${POSTGRES_PASSWORD:-odmo}@postgres:5432/${POSTGRES_DB:-odmo}
