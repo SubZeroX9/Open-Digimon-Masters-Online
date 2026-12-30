@@ -311,7 +311,7 @@ Needs only Docker Desktop (Windows/macOS) or Docker Engine with Compose v2 (Linu
 
 ```bash
 cp .env.example .env   # optional; every value has a default
-docker compose up --build -d
+docker compose up --build -d --wait   # returns once every service is healthy
 docker compose logs -f
 ```
 

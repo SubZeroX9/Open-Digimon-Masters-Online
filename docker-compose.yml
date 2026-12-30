@@ -1,6 +1,6 @@
 # Local ODMO stack: PostgreSQL 16 + account, character and game services.
 #
-#   docker compose up --build -d
+#   docker compose up --build -d --wait
 #   docker compose logs -f
 #
 # Point the client at 127.0.0.1:7029 (account service). Settings come from
