@@ -319,6 +319,7 @@ docker compose logs -f
 - Demo accounts are seeded into an empty database: `admin`/`admin`, `gm`/`gm`, `ODMO`/`123456` (secondary password `4321` where set).
 - PostgreSQL is reachable from the host on `127.0.0.1:5432` (`odmo`/`odmo`, database `odmo`) for pgAdmin, DBeaver or `psql`.
 - For LAN play, set `ODMO_PUBLIC_HOST` to the PC's LAN IP and `ODMO_HOST_BIND_IP=0.0.0.0` in `.env`.
+  The demo accounts have well-known passwords, so before opening the ports to other machines set `ODMO_SEED_DEMO=0` on a fresh database (`docker compose down -v`) or change those accounts' passwords.
 - `docker compose down` stops the stack; `docker compose down -v` also deletes the database.
 
 #### Run with PostgreSQL
